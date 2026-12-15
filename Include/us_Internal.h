@@ -1,82 +1,79 @@
-/*
- * @file us_Internal.h
- *
- * @brief Microservice Internal Definitions
- *
- ******************************************************************************/
-
 #ifndef __US_INTERNAL_H
 #define __US_INTERNAL_H
 
-/********************************* INCLUDES ***********************************/
-
 #include "uService.h"
 
-/***************************** MACRO DEFINITIONS ******************************/
+#include "us-TinyAES.h"
 
-/***************************** TYPE DEFINITIONS *******************************/
+#include "tiny-AES-c/aes.h"
 
+/*
+ * Operations supported by this Microservice.
+ */
 typedef enum
 {
-    /*
-     * List of Operations
-     *  - AI Generated ("us_operations.inc" below)
-     *  - or, Manually Add below
-     */
-#ifdef US_AI_GENERATED    
-    #include "us_operations.inc"
-#else /* US_AI_GENERATED */
-    usOp_Sum
-#endif /* US_AI_GENERATED */
+    usOp_init_ctx_iv = 0,
+    usOp_deinit_ctx,
+    usOp_ecb_enc,
+    usOp_ecb_dec,
+    usOp_cbc_enc,
+    usOp_cbc_dec,
+    usOp_ctr_xcrypt
 } usOperations;
 
+/*
+ * Request Package
+ */
 typedef struct
 {
     uServicePackageHeader header;
 
     union
     {
-        /*
-        * List of Inputs of Each Operation defined in usOperations
-        *  - AI Generated ("us_operation_inputs.inc" below)
-        *  - or, Manually Add below
-        */
-#ifdef US_AI_GENERATED
-        #include "us_operation_inputs.inc"
-#else /* US_AI_GENERATED */
-    struct
-    {
-        int32_t a;
-        int32_t b;
-    } sum;
-#endif /* US_AI_GENERATED */
+        struct
+        {
+            uint8_t key[US_TINYAES_KEY_SIZE];
+            uint8_t iv[US_TINYAES_BLOCK_SIZE];
+        } init_ctx_iv;
+
+        struct
+        {
+            uint32_t sessionIndex;
+        } deinit_ctx;
+
+        struct
+        {
+            uint32_t sessionIndex;
+            size_t dataLen;
+            uint8_t data[US_TINYAES_MAX_DATA_SIZE];
+        } cbc;
     } payload;
 } usRequestPackage;
 
+/*
+ * Response Package
+ */
 typedef struct
 {
     uServicePackageHeader header;
 
     union
     {
-        /*
-        * List of Outputs of Each Operation defined in usOperations
-        *  - AI Generated ("us_operation_outputs.inc" below)
-        *  - or, Manually Add below
-        */
-#ifdef US_AI_GENERATED
-        #include "us_operation_outputs.inc"
-#else /* US_AI_GENERATED */
-    struct
-    {
-        int32_t result;
-    } sum;
-#endif /* US_AI_GENERATED */
+        struct
+        {
+            uint32_t sessionIndex;
+        } init_ctx_iv;
+
+        struct
+        {
+            size_t dataLen;
+            uint8_t data[US_TINYAES_MAX_DATA_SIZE];
+        } cbc;
     } payload;
 } usResponsePackage;
 
-/**************************** FUNCTION PROTOTYPES *****************************/
-
-/******************************** VARIABLES ***********************************/
+extern void us_memcpy(void* destination, const void* source, size_t length);
+extern void us_memset(void* destination, uint8_t value, size_t length);
+extern int us_memcmp(const void* ptr1, const void* ptr2, size_t length);
 
 #endif /* __US_INTERNAL_H */

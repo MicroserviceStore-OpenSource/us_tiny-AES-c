@@ -1,18 +1,11 @@
 /*
  * @file
- *
- * @brief Microservice API static library source file. This source file/library
- *        runs in the caller execution.
- *
+ * @brief Microservice API static library source file. Runs in caller context.
  ******************************************************************************/
 
 /********************************* INCLUDES ***********************************/
 
-#ifdef US_AI_GENERATED
-#include "us_public_headers.inc"
-#else /* US_AI_GENERATED */
-#include "us-Template.h"
-#endif /* US_AI_GENERATED */
+#include "us-TinyAES.h"
 
 #include "us_Internal.h"
 
@@ -28,10 +21,7 @@ typedef struct
         uint32_t initialised        : 1;
     } flags;
 
-    /*
-     * The "Execution Index" is a system wide enumaration by the Microservice Runtime
-     * to interact with the Microservice.
-     */
+    /* Execution Index for Microservice interaction */
     uint32_t execIndex;
 } uS_UserLibSettings;
 
@@ -40,7 +30,7 @@ typedef struct
 /******************************** VARIABLES ***********************************/
 PRIVATE uS_UserLibSettings userLibSettings;
 
-PRIVATE const char usUID[SYS_EXEC_NAME_MAX_LENGTH] = USERVICE_UID;
+PRIVATE const char usUID[SYS_EXEC_NAME_MAX_LENGTH] = "TINYAES";
 
 /***************************** PRIVATE FUNCTIONS *******************************/
 
@@ -49,42 +39,121 @@ PRIVATE const char usUID[SYS_EXEC_NAME_MAX_LENGTH] = USERVICE_UID;
 #define INITIALISE_FUNCTION(name) INITIALISE_FUNCTIONEXPAND(us_, name, _Initialise)
 SysStatus INITIALISE_FUNCTION(USERVICE_NAME_NONSTR)(void)
 {
-    /* Get the Microservice Index to interact with the Microservice */
+    /* Get Microservice Execution Index */
     return uService_Initialise(usUID, &userLibSettings.execIndex);
 }
 
-/*
- * User Lib Implementation of Each Operation defined in usOperations
- *  - AI Generated ("us_userlib.inc" below)
- *  - or, Manually Add Cases for each operation below
- */
-#ifdef US_AI_GENERATED
-#include "us_userlib.inc"
-#else /* US_AI_GENERATED */
-SysStatus us_Template_Sum(int32_t a, int32_t b, int32_t* result, usStatus* usStatus)
+uint8_t us_TinyAES_init_ctx_iv(us_TinyAES_ctx* ctx, const uint8_t* key, const uint8_t* iv)
 {
     const uint32_t timeoutInMs = 2000;
     SysStatus retVal;
-
     usResponsePackage response;
     usRequestPackage request;
 
-    {
-        request.header.operation = usOp_Sum;
-        request.header.length = sizeof(request);
-        request.payload.sum.a = a;
-        request.payload.sum.b = b;
-    };
+    request.header.operation = usOp_init_ctx_iv;
+    request.header.length = sizeof(usRequestPackage);
+    us_memcpy(request.payload.init_ctx_iv.key, key, US_TINYAES_KEY_SIZE);
+    us_memcpy(request.payload.init_ctx_iv.iv, iv, US_TINYAES_BLOCK_SIZE);
 
-    retVal = uService_RequestBlocker(userLibSettings.execIndex, (uServicePackage*)&request, (uServicePackage*)&response, timeoutInMs);
-    *usStatus = response.header.status;
+    retVal = uService_RequestBlocker(userLibSettings.execIndex,
+                                     (uServicePackage*)&request,
+                                     (uServicePackage*)&response,
+                                     timeoutInMs);
 
-    if (*usStatus == usStatus_Success)
+    if (retVal != SysStatus_Success || response.header.status != usStatus_Success)
     {
-        *result = response.payload.sum.result;
+        return (uint8_t)((retVal != SysStatus_Success) ? usStatus_Timeout : response.header.status);
     }
 
-    return retVal;
+    ctx->sessionIndex = response.payload.init_ctx_iv.sessionIndex;
+    return usStatus_Success;
 }
 
-#endif
+uint8_t us_TinyAES_deinit_ctx(us_TinyAES_ctx* ctx)
+{
+    const uint32_t timeoutInMs = 2000;
+    SysStatus retVal;
+    usResponsePackage response;
+    usRequestPackage request;
+
+    request.header.operation = usOp_deinit_ctx;
+    request.header.length = sizeof(usRequestPackage);
+    request.payload.deinit_ctx.sessionIndex = ctx->sessionIndex;
+
+    retVal = uService_RequestBlocker(userLibSettings.execIndex,
+                                     (uServicePackage*)&request,
+                                     (uServicePackage*)&response,
+                                     timeoutInMs);
+
+    if (retVal != SysStatus_Success || response.header.status != usStatus_Success)
+    {
+        return (uint8_t)((retVal != SysStatus_Success) ? usStatus_Timeout : response.header.status);
+    }
+
+    return usStatus_Success;
+}
+
+PRIVATE uint8_t blockRequest(uint16_t operation, us_TinyAES_ctx* ctx, uint8_t* buf, size_t length, bool blockAligned)
+{
+    const uint32_t timeoutInMs = 2000;
+    SysStatus retVal;
+    usResponsePackage response;
+    usRequestPackage request;
+
+    if (length == 0u)
+    {
+        return usStatus_InvalidParam_UnsufficientSize;
+    }
+    if (blockAligned && ((length % US_TINYAES_BLOCK_SIZE) != 0u))
+    {
+        return usStatus_InvalidParam_UnsufficientSize;
+    }
+    if (length > US_TINYAES_MAX_DATA_SIZE)
+    {
+        return usStatus_InvalidParam_SizeExceedAllowed;
+    }
+
+    request.header.operation = operation;
+    request.header.length = sizeof(usRequestPackage);
+    request.payload.cbc.sessionIndex = ctx->sessionIndex;
+    request.payload.cbc.dataLen = length;
+    us_memcpy(request.payload.cbc.data, buf, length);
+
+    retVal = uService_RequestBlocker(userLibSettings.execIndex,
+                                     (uServicePackage*)&request,
+                                     (uServicePackage*)&response,
+                                     timeoutInMs);
+
+    if (retVal != SysStatus_Success || response.header.status != usStatus_Success)
+    {
+        return (uint8_t)((retVal != SysStatus_Success) ? usStatus_Timeout : response.header.status);
+    }
+
+    us_memcpy(buf, response.payload.cbc.data, response.payload.cbc.dataLen);
+    return usStatus_Success;
+}
+
+uint8_t us_TinyAES_ECB_encrypt(us_TinyAES_ctx* ctx, uint8_t* buf, size_t length)
+{
+    return blockRequest(usOp_ecb_enc, ctx, buf, length, true);
+}
+
+uint8_t us_TinyAES_ECB_decrypt(us_TinyAES_ctx* ctx, uint8_t* buf, size_t length)
+{
+    return blockRequest(usOp_ecb_dec, ctx, buf, length, true);
+}
+
+uint8_t us_TinyAES_CBC_encrypt_buffer(us_TinyAES_ctx* ctx, uint8_t* buf, size_t length)
+{
+    return blockRequest(usOp_cbc_enc, ctx, buf, length, true);
+}
+
+uint8_t us_TinyAES_CBC_decrypt_buffer(us_TinyAES_ctx* ctx, uint8_t* buf, size_t length)
+{
+    return blockRequest(usOp_cbc_dec, ctx, buf, length, true);
+}
+
+uint8_t us_TinyAES_CTR_xcrypt_buffer(us_TinyAES_ctx* ctx, uint8_t* buf, size_t length)
+{
+    return blockRequest(usOp_ctr_xcrypt, ctx, buf, length, false);
+}
